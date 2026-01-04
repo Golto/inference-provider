@@ -16,7 +16,7 @@ class Message(BaseModel):
 class InferenceRequest(BaseModel):
     """Requête pour effectuer une inférence"""
     model_name: str = Field(
-        ..., 
+        default="Qwen/Qwen3-0.6B",
         description="Nom du modèle à utiliser (ex: 'Qwen3-0.6B')"
     )
     messages: List[Message] = Field(
@@ -66,6 +66,10 @@ class UsageInfo(BaseModel):
 class InferenceResponse(BaseModel):
     """Réponse d'une inférence"""
     content: str = Field(..., description="Contenu de la réponse générée")
+    thinking_content: Optional[str] = Field(
+        default=None,
+        description="Contenu du raisonnement précédent la réponse"
+    )
     model: str = Field(..., description="Nom du modèle utilisé")
     finish_reason: Optional[Literal["stop", "length", "content_filter"]] = Field(
         default=None,
@@ -75,10 +79,12 @@ class InferenceResponse(BaseModel):
         default=None,
         description="Informations sur l'utilisation des tokens"
     )
+    generation_time: float = Field(..., description="Temps de génération de la réponse")
     created_at: Optional[str] = Field(
         default=None,
         description="Timestamp de création de la réponse (ISO 8601)"
     )
+    
 
 class InferenceError(BaseModel):
     """Réponse d'erreur"""
