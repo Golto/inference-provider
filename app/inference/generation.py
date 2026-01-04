@@ -1,10 +1,14 @@
 
-import torch
 import time
-from typing import List, Optional, Dict, Tuple, Iterator
+import torch
+
+torch.set_num_threads(2)
+
+from typing import Optional, List, Dict, Tuple, Iterator
 from transformers import AutoModelForCausalLM, AutoTokenizer, TextIteratorStreamer
 from threading import Thread
 from .models import Message, GenerationResult
+
 
 
 class InferenceEngine:
@@ -13,14 +17,14 @@ class InferenceEngine:
     def __init__(self, model_name: str, device: Optional[str] = None):
         self.model_name = model_name
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-        
+
         # Chargement du tokenizer
         self.tokenizer = AutoTokenizer.from_pretrained(model_name)
         
         # Chargement du modèle
         self.model = AutoModelForCausalLM.from_pretrained(
             model_name,
-            torch_dtype=torch.float16 if self.device == "cuda" else torch.float32,
+            dtype=torch.float16 if self.device == "cuda" else torch.float32,
             # NOTE "GPU0 NVIDIA GeForce GTX 1050 Ti" too old for CUDA support
             #      sm_61 is not supported anymore, can't use: devide_map="auto"
             device_map=None,
@@ -28,12 +32,10 @@ class InferenceEngine:
         self.model.to(self.device)
         self.model.eval()
 
-
     def _prepare_messages(self, messages: List[Message]) -> List[Dict[str, str]]:
         """Convertit les messages Pydantic en format dict pour le tokenizer"""
         return [msg.model_dump() for msg in messages]
-
-
+    
     def _tokenize(
         self, 
         messages: List[Message],
@@ -50,7 +52,6 @@ class InferenceEngine:
         )
         
         return self.tokenizer([text], return_tensors="pt").to(self.device)
-
 
     def _parse_thinking(self, output_ids: List[int]) -> Tuple[str, str]:
         """Sépare le contenu de réflexion du contenu principal"""
@@ -72,8 +73,7 @@ class InferenceEngine:
         ).strip()
         
         return thinking_content, content
-
-
+    
     def generate(
         self,
         messages: List[Message],
@@ -106,7 +106,7 @@ class InferenceEngine:
             return self._generate_complete(
                 messages, max_tokens, temperature, top_p, enable_thinking
             )
-
+    
     def _generate_complete(
         self,
         messages: List[Message],
@@ -127,10 +127,7 @@ class InferenceEngine:
                 **model_inputs,
                 max_new_tokens=max_tokens,
                 temperature=temperature,
-                top_p=top_p,
-                do_sample=temperature > 0,
-                pad_token_id=self.tokenizer.pad_token_id,
-                eos_token_id=self.tokenizer.eos_token_id,
+                top_p=top_p
             )
         
         # Synchronisation GPU si nécessaire
@@ -138,14 +135,14 @@ class InferenceEngine:
             torch.cuda.synchronize()
         
         generation_time = time.time() - start_time
-        
+
         # Extraction des tokens générés
         output_ids = generated_ids[0][prompt_tokens:].tolist()
         completion_tokens = len(output_ids)
         
         # Parsing du contenu
         thinking_content, content = self._parse_thinking(output_ids)
-        
+
         return GenerationResult(
             content=content,
             thinking_content=thinking_content if enable_thinking else None,
@@ -155,7 +152,7 @@ class InferenceEngine:
             total_tokens=prompt_tokens + completion_tokens,
             finish_reason="stop" if len(output_ids) < max_tokens else "length"
         )
-
+    
 
     def _generate_stream(
         self,
@@ -182,9 +179,6 @@ class InferenceEngine:
             "max_new_tokens": max_tokens,
             "temperature": temperature,
             "top_p": top_p,
-            "do_sample": temperature > 0,
-            "pad_token_id": self.tokenizer.pad_token_id,
-            "eos_token_id": self.tokenizer.eos_token_id,
             "streamer": streamer,
         }
         
@@ -195,12 +189,3 @@ class InferenceEngine:
         # Streamer les tokens au fur et à mesure
         for text in streamer:
             yield text
-
-
-    def cleanup(self):
-        """Libère les ressources"""
-        if hasattr(self, 'model'):
-            del self.model
-        if self.device == "cuda":
-            torch.cuda.empty_cache()
-
